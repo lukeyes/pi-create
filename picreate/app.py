@@ -52,6 +52,7 @@ class Application:
 
     def updateRemote(self):
         if self.mInput.forward():
+            print("Forward")
             self.roomba.goForward()
         elif self.mInput.backward():
             self.roomba.goBackward()

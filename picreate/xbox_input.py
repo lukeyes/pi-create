@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import Optional
 
-try:
-    from evdev import InputDevice, ecodes
+try:  # Prefer pygame for cross-platform controller support
+    import pygame
+    from pygame.joystick import Joystick
 except Exception:  # pragma: no cover
-    InputDevice = None
-    ecodes = None
+    pygame = None
+    Joystick = None
 
 
 def _normalize_axis(value: int, min_val: int = -32768, max_val: int = 32767) -> float:
@@ -27,46 +29,97 @@ class XBoxState:
 
 class XBoxInput:
     """
-    Minimal Xbox 360 gamepad reader for Linux using evdev.
-    Only exposes what's needed by the original app: forward/back/left/right booleans
-    plus a poll() method to refresh state.
+    Minimal Xbox/Controller reader using pygame.
+    Exposes: forward/back/left/right booleans and poll() to refresh state.
     """
 
     def __init__(self, deadzone: float = 0.15):
         self._deadzone = abs(deadzone)
-        self._device: Optional[InputDevice] = None if InputDevice else None
+        self._joy: Optional[Joystick] = None if Joystick else None
         self._state = XBoxState()
+        # Default axis indices common for Xbox-style controllers in pygame
+        # left stick Y is usually axis 1; right stick X is usually axis 3
+        self._y_axis_index: int = 1
+        self._rx_axis_index: int = 3
 
     def setup(self) -> bool:
-        if InputDevice is None:
-            return False
-        # Search all input devices for likely Xbox controller by name/capability
-        for path in InputDevice.list_devices():
-            dev = InputDevice(path)
-            name = (dev.name or "").lower()
-            if "xbox" in name or "x-box" in name or "microsoft" in name or "controller" in name:
-                try:
-                    dev.set_nonblocking(True)
-                except Exception:
-                    pass
-                self._device = dev
-                return True
-        return False
-
-    def poll(self) -> bool:
-        if not self._device:
+        if pygame is None or Joystick is None:
             return False
         try:
-            # Drain all pending events to update state
-            while True:
-                event = self._device.read_one()
-                if event is None:
+            # Initialize only the joystick subsystem to avoid display requirement
+            os.environ["SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS"] = "1"
+            pygame.init()
+            pygame.joystick.init()
+
+            count = pygame.joystick.get_count()
+            if count <= 0:
+                return False
+
+            # Find first device that looks like an Xbox/controller; else take first
+            selected: Optional[Joystick] = None
+            fallback: Optional[Joystick] = None
+            for i in range(count):
+                j = pygame.joystick.Joystick(i)
+                j.init()
+                name = (j.get_name() or "").lower()
+                if fallback is None:
+                    fallback = j
+                if (
+                    "xbox" in name
+                    or "x-box" in name
+                    or "microsoft" in name
+                    or "controller" in name
+                ):
+                    selected = j
                     break
-                if event.type == ecodes.EV_ABS:
-                    if event.code == ecodes.ABS_Y:  # left stick vertical
-                        self._state.y_axis = _normalize_axis(event.value)
-                    elif event.code == ecodes.ABS_RX:  # right stick horizontal
-                        self._state.rx_axis = _normalize_axis(event.value)
+
+            self._joy = selected or fallback
+            if self._joy is None:
+                return False
+
+            # Heuristic axis mapping: try to detect indices by axis count
+            axes = self._joy.get_numaxes()
+            # Common layouts:
+            # - SDL/pygame on Xbox controller: axes: 0(LX),1(LY),2(LT),3(RX),4(RY),5(RT)
+            # - Some drivers: 0(LX),1(LY),2(RX),3(RY)
+            if axes >= 4:
+                # Prefer RX on 3, else 2
+                self._y_axis_index = 1
+                self._rx_axis_index = 3 if axes >= 4 else 2
+                if axes == 4:
+                    # axes: 0,1,2,3 typical
+                    self._rx_axis_index = 2  # often RX at 2 when only 4 axes
+            elif axes >= 2:
+                self._y_axis_index = 1
+                self._rx_axis_index = 0  # fallback to LX as spin if RX missing
+            else:
+                # Not enough axes
+                return False
+
+            return True
+        except Exception:
+            return False
+
+    def poll(self) -> bool:
+        if not self._joy:
+            return False
+        try:
+            # Process internal event queue to refresh axis state (best effort)
+            try:
+                pygame.event.pump()
+            except Exception:
+                # Some environments without a display may not support event pump;
+                # still attempt to read axes directly.
+                pass
+
+            # Read and clamp axes to [-1, 1]
+            y_val = self._joy.get_axis(self._y_axis_index)
+            rx_val = self._joy.get_axis(self._rx_axis_index)
+
+            # Some drivers invert Y (up negative). We keep raw values and
+            # interpret direction in forward()/backward().
+            self._state.y_axis = max(min(float(y_val), 1.0), -1.0)
+            self._state.rx_axis = max(min(float(rx_val), 1.0), -1.0)
             return True
         except Exception:
             return False
