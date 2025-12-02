@@ -1,8 +1,65 @@
 # pi-create
-Test project controlling an IRobot create from a Raspberry Pi
+Test project controlling an IRobot Create from a Raspberry Pi
+
+## Python version (new)
+
+This repository now includes a Python port that replicates the original Java app's behavior:
+- Scans serial ports to find the Create (400-series/SCI protocol)
+- Beeps to confirm connection
+- Finds an Xbox 360 controller (Linux/Pi via evdev)
+- Drives the Create: left stick up/down for forward/back, right stick left/right to spin
+
+### Requirements (Python)
+- Python 3.8+
+- Hardware:
+  1. IRobot Create (v1 / 400-series)
+  2. IRobot Create communication cable (serial/USB)
+  3. Xbox 360 controller (wired or wireless with dongle)
+  4. Computer (PC or Raspberry Pi)
+- Software:
+  - pyserial
+  - evdev (Linux/Raspberry Pi)
+
+Install deps:
+```
+python3 -m venv .venv
+. .venv/bin/activate  # Windows: .venv\\Scripts\\activate
+pip install -r requirements.txt
+```
+
+### Running (Python)
+You can run the Python app via module:
+```
+python -m picreate
+```
+
+or explicitly:
+```
+python -c "from picreate.app import main; main()"
+```
+
+#### Linux (PC) / Raspberry Pi
+You may need serial port permissions (same as Java version):
+```
+sudo usermod -a -G uucp $USER
+sudo usermod -a -G dialout $USER
+sudo usermod -a -G lock $USER
+sudo usermod -a -G tty $USER
+```
+Log out and back in after adding the groups.
+
+For Xbox controller input, `evdev` reads from `/dev/input/event*`. Ensure your user can read input events (often by being in the `input` group or by custom udev rules). When running headless on a Pi, plug only one controller to avoid ambiguity.
+
+To auto-start on a Raspberry Pi (headless), add to `/etc/rc.local` before `exit 0` (adjust paths):
+```
+/usr/bin/python3 -m picreate &
+```
+
+---
+The legacy Java instructions remain below for reference.
 
 ## Requirements
-Requires 4 peices of hardware.  
+Requires 4 pieces of hardware.  
 1 - IRobot Create (version 1 based on the 400 series, later versiona are based on the 500 series and use a different protocol)  
 2 - IRobot Create communication cable  
 3 - XBox360 controller for PC (either wired or wireless with dongle)  
@@ -58,7 +115,7 @@ I recommend that if you are running this headless on a Raspberry pi, that you ad
 
 This will make the program start automatically without needing to ssh to start it.  
 
-### What it does
+### What it does (Java)
 
 The program starts by scanning all the serial ports to find the Create.  It finds the Create by connecting to each port, sending a signal out to start and then listening for sensor updates.  It will continuously loop until it finds the Create.
 
